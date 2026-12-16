@@ -2,6 +2,8 @@
 
 Missile defense arcade game — neon edition.
 
+**[▶ Play online](https://barkinspider.github.io/missile-command/missileCommand.html)**
+
 Part of the [Chateau Lake game collection](http://oracle.inetd.com/GAMES/) — coded by Qwen4 on a home PC using Basalt and Strata.
 
 ## Run
