@@ -1,0 +1,605 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <script type="module">import { injectIntoGlobalHook } from "/@react-refresh";
+injectIntoGlobalHook(window);
+window.$RefreshReg$ = () => {};
+window.$RefreshSig$ = () => (type) => type;</script>
+
+  <script type="module" src="/@vite/client"></script>
+
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Missile Command — Neon Edition</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body {
+    width: 100%; height: 100%;
+    background: #05060f;
+    overflow: hidden;
+    font-family: 'Segoe UI', 'Helvetica Neue', Arial, sans-serif;
+    user-select: none;
+  }
+  #wrap {
+    position: relative;
+    width: 100vw; height: 100vh;
+    display: flex; align-items: center; justify-content: center;
+  }
+  canvas {
+    display: block;
+    background: radial-gradient(ellipse at 50% 120%, #101a3a 0%, #070b1e 55%, #03040c 100%);
+    box-shadow: 0 0 80px rgba(60,120,255,.15) inset;
+    cursor: crosshair;
+  }
+  #hud {
+    position: absolute; top: 0; left: 0; right: 0;
+    display: flex; justify-content: space-between;
+    padding: 14px 26px;
+    pointer-events: none;
+    color: #cfe3ff;
+    text-shadow: 0 0 12px rgba(90,160,255,.8);
+    letter-spacing: 2px;
+    font-weight: 600;
+  }
+  #hud .big { font-size: 22px; }
+  #hud .label { font-size: 10px; opacity: .6; letter-spacing: 3px; }
+  #overlay {
+    position: absolute; inset: 0;
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    background: rgba(3,5,15,.72);
+    backdrop-filter: blur(4px);
+    color: #eaf2ff;
+    text-align: center;
+    transition: opacity .4s;
+  }
+  #overlay.hidden { opacity: 0; pointer-events: none; }
+  #overlay h1 {
+    font-size: 52px; font-weight: 800; letter-spacing: 8px;
+    background: linear-gradient(90deg,#4facfe,#a06bff,#ff5fa2);
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+    filter: drop-shadow(0 0 24px rgba(120,140,255,.5));
+    margin-bottom: 10px;
+  }
+  #overlay p { opacity: .75; margin: 6px 0; font-size: 15px; letter-spacing: 1px; }
+  #overlay .score-line { font-size: 26px; color: #ffd76a; text-shadow: 0 0 18px rgba(255,200,80,.6); margin: 12px 0; }
+  #overlay button {
+    margin-top: 22px;
+    padding: 14px 46px;
+    font-size: 16px; letter-spacing: 4px; font-weight: 700;
+    color: #eaf2ff;
+    background: linear-gradient(135deg, rgba(80,120,255,.25), rgba(160,90,255,.25));
+    border: 1px solid rgba(140,170,255,.5);
+    border-radius: 40px;
+    cursor: pointer;
+    transition: all .2s;
+    text-shadow: 0 0 10px rgba(140,170,255,.8);
+  }
+  #overlay button:hover {
+    background: linear-gradient(135deg, rgba(80,120,255,.5), rgba(160,90,255,.5));
+    box-shadow: 0 0 30px rgba(120,140,255,.5);
+    transform: scale(1.05);
+  }
+  #bonus {
+    position: absolute; bottom: 12px; left: 0; right: 0;
+    text-align: center; color: #7fa8ff; opacity: .55;
+    font-size: 12px; letter-spacing: 3px; pointer-events: none;
+  }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="game"></canvas>
+  <div id="hud">
+    <div><div class="label">SCORE</div><div class="big" id="score">0</div></div>
+    <div style="text-align:center"><div class="label">WAVE</div><div class="big" id="wave">1</div></div>
+    <div style="text-align:right"><div class="label">CITIES</div><div class="big" id="cities">6</div></div>
+  </div>
+  <div id="bonus">AB-SES: <span id="ab">3</span> &nbsp;·&nbsp; CLICK / TAP TO INTERCEPT</div>
+  <div id="overlay">
+    <h1>MISSILE COMMAND</h1>
+    <p>Defend your six cities from the incoming barrage.</p>
+    <p>Click to launch interceptors — chain explosions to destroy missiles.</p>
+    <div class="score-line" id="finalScore" style="display:none"></div>
+    <button id="startBtn">LAUNCH</button>
+  </div>
+</div>
+
+<script>
+(() => {
+"use strict";
+
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+let W = 960, H = 640;
+
+function resize() {
+  const scale = Math.min(window.innerWidth / W, window.innerHeight / H);
+  canvas.width = W; canvas.height = H;
+  canvas.style.width = (W * scale) + 'px';
+  canvas.style.height = (H * scale) + 'px';
+}
+window.addEventListener('resize', resize);
+resize();
+
+// ---------- State ----------
+const state = {
+  running: false,
+  score: 0,
+  wave: 1,
+  cities: 6,
+  ab: 3,
+  missiles: [],   // enemy
+  interceptors: [],
+  explosions: [],
+  particles: [],
+  stars: [],
+  waveTimer: 0,
+  waveMissilesLeft: 0,
+  waveSpawnTimer: 0,
+  waveActive: false,
+  waveBonusAwarded: false,
+  shake: 0,
+  time: 0
+};
+
+const CITY_XS = [90, 175, 260, W-260, W-175, W-90];
+const BASE_XS = [W*0.28, W*0.5, W*0.72];
+let citiesAlive = [];
+
+// ---------- Stars ----------
+for (let i = 0; i < 130; i++) {
+  state.stars.push({
+    x: Math.random() * W,
+    y: Math.random() * H * 0.9,
+    r: Math.random() * 1.4 + 0.3,
+    tw: Math.random() * Math.PI * 2,
+    sp: 0.5 + Math.random() * 2
+  });
+}
+
+// ---------- Helpers ----------
+const rand = (a, b) => a + Math.random() * (b - a);
+
+function resetGame() {
+  state.score = 0;
+  state.wave = 1;
+  state.cities = 6;
+  state.ab = 3;
+  state.missiles = [];
+  state.interceptors = [];
+  state.explosions = [];
+  state.particles = [];
+  state.shake = 0;
+  citiesAlive = CITY_XS.map(x => ({ x, alive: true }));
+  startWave();
+  updateHUD();
+}
+
+function startWave() {
+  state.waveActive = true;
+  state.waveBonusAwarded = false;
+  state.waveMissilesLeft = 10 + state.wave * 3;
+  state.waveSpawnTimer = 60;
+  state.waveTimer = 0;
+}
+
+function updateHUD() {
+  document.getElementById('score').textContent = state.score;
+  document.getElementById('wave').textContent = state.wave;
+  document.getElementById('cities').textContent = state.cities;
+  document.getElementById('ab').textContent = state.ab;
+}
+
+// ---------- Spawning ----------
+function spawnEnemyMissile() {
+  const targetX = Math.random() < 0.75
+    ? (citiesAlive.some(c => c.alive) ? CITY_XS[Math.floor(Math.random()*6)] : rand(50, W-50))
+    : rand(60, W - 60);
+  const sx = rand(40, W - 40);
+  const speed = 0.55 + state.wave * 0.12 + rand(0, 0.35);
+  const sy = -10;
+  const ty = H - 46;
+  const dx = targetX - sx, dy = ty - sy;
+  const len = Math.hypot(dx, dy);
+  state.missiles.push({
+    x: sx, y: sy,
+    vx: dx / len * speed,
+    vy: dy / len * speed,
+    tx: targetX, ty,
+    smart: Math.random() < Math.min(0.1 + state.wave * 0.03, 0.4),
+    smartTimer: 0,
+    hue: Math.random() < 0.15 ? 300 : 350
+  });
+}
+
+// ---------- Player fire ----------
+canvas.addEventListener('pointerdown', e => {
+  if (!state.running) return;
+  const rect = canvas.getBoundingClientRect();
+  const x = (e.clientX - rect.left) * (W / rect.width);
+  const y = (e.clientY - rect.top) * (H / rect.height);
+  fireInterceptor(x, y);
+});
+
+function fireInterceptor(tx, ty) {
+  // find base with fewest active shots
+  let base = BASE_XS[0], best = Infinity;
+  for (const bx of BASE_XS) {
+    const n = state.interceptors.filter(i => i.bx === bx).length;
+    if (n < best) { best = n; base = bx; }
+  }
+  const by = H - 30;
+  const dx = tx - base, dy = ty - by;
+  const len = Math.hypot(dx, dy) || 1;
+  const speed = 7;
+  state.interceptors.push({
+    x: base, y: by, bx: base,
+    vx: dx / len * speed,
+    vy: dy / len * speed,
+    tx, ty,
+    dist: len,
+    traveled: 0
+  });
+}
+
+// ---------- Explosions ----------
+function makeExplosion(x, y, maxR, friendly) {
+  state.explosions.push({ x, y, r: 2, maxR, friendly, t: 0, life: 45 });
+  // particles
+  const n = Math.floor(maxR * 0.8);
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const sp = rand(0.5, 3.5);
+    state.particles.push({
+      x, y,
+      vx: Math.cos(a) * sp,
+      vy: Math.sin(a) * sp,
+      life: rand(20, 50),
+      maxLife: 50,
+      hue: friendly ? 200 : rand(10, 45),
+      r: rand(1, 2.5)
+    });
+  }
+}
+
+function destroyMissile(m, points) {
+  m.dead = true;
+  makeExplosion(m.x, m.y, 34, true);
+  state.score += points;
+  updateHUD();
+}
+
+// ---------- Update ----------
+function update() {
+  state.time++;
+  if (state.shake > 0) state.shake *= 0.88;
+
+  // wave spawning
+  if (state.waveActive && state.waveMissilesLeft > 0) {
+    state.waveSpawnTimer--;
+    if (state.waveSpawnTimer <= 0) {
+      const burst = Math.min(1 + Math.floor(state.wave / 3), 4);
+      for (let i = 0; i < burst && state.waveMissilesLeft > 0; i++) {
+        spawnEnemyMissile();
+        state.waveMissilesLeft--;
+      }
+      state.waveSpawnTimer = Math.max(20, 90 - state.wave * 6) + rand(0, 40);
+    }
+  }
+
+  // enemy missiles
+  for (const m of state.missiles) {
+    if (m.dead) continue;
+    if (m.smart) {
+      m.smartTimer++;
+      if (m.smartTimer > 90 && Math.random() < 0.02) {
+        // dodge toward a random interceptor
+        const ints = state.interceptors;
+        if (ints.length) {
+          const t = ints[Math.floor(Math.random() * ints.length)];
+          const dx = t.x - m.x, dy = t.y - m.y;
+          const len = Math.hypot(dx, dy) || 1;
+          const sp = Math.hypot(m.vx, m.vy);
+          m.vx += (dx / len) * 0.3;
+          m.vy += (dy / len) * 0.3;
+          const nl = Math.hypot(m.vx, m.vy);
+          m.vx = m.vx / nl * sp; m.vy = m.vy / nl * sp;
+        }
+      }
+    }
+    m.x += m.vx;
+    m.y += m.vy;
+
+    // trail particle
+    if (state.time % 2 === 0) {
+      state.particles.push({
+        x: m.x + rand(-1,1), y: m.y,
+        vx: rand(-.2,.2), vy: rand(-.4,0),
+        life: rand(10, 25), maxLife: 25,
+        hue: m.hue, r: rand(0.8, 1.8)
+      });
+    }
+
+    // reached ground?
+    if (m.y >= H - 40) {
+      m.dead = true;
+      makeExplosion(m.x, H - 40, 46, false);
+      state.shake = 8;
+      // hit city?
+      for (const c of citiesAlive) {
+        if (c.alive && Math.abs(c.x - m.x) < 42) {
+          c.alive = false;
+          state.cities--;
+          makeExplosion(c.x, H - 34, 60, false);
+          state.shake = 14;
+          updateHUD();
+          break;
+        }
+      }
+      if (state.cities <= 0) gameOver();
+    }
+  }
+
+  // interceptors
+  for (const it of state.interceptors) {
+    if (it.dead) continue;
+    it.x += it.vx;
+    it.y += it.vy;
+    it.traveled += 7;
+    if (state.time % 2 === 0) {
+      state.particles.push({
+        x: it.x, y: it.y, vx: rand(-.2,.2), vy: rand(0,.3),
+        life: rand(8, 18), maxLife: 18, hue: 205, r: rand(0.8, 1.6)
+      });
+    }
+    if (it.traveled >= it.dist) {
+      it.dead = true;
+      makeExplosion(it.tx, it.ty, 55, true);
+    }
+  }
+
+  // explosions vs missiles
+  for (const ex of state.explosions) {
+    ex.t++;
+    ex.r = Math.min(ex.maxR, ex.r + (ex.maxR - ex.r) * 0.25 + 1);
+    if (ex.friendly) {
+      for (const m of state.missiles) {
+        if (m.dead) continue;
+        const d = Math.hypot(m.x - ex.x, m.y - ex.y);
+        if (d < ex.r) destroyMissile(m, 25);
+      }
+    }
+  }
+  state.explosions = state.explosions.filter(e => e.t < e.life);
+  state.missiles = state.missiles.filter(m => !m.dead);
+  state.interceptors = state.interceptors.filter(i => !i.dead);
+
+  // particles
+  for (const p of state.particles) {
+    p.x += p.vx; p.y += p.vy;
+    p.vy += 0.02;
+    p.life--;
+  }
+  state.particles = state.particles.filter(p => p.life > 0);
+
+  // wave complete
+  if (state.waveActive && state.waveMissilesLeft <= 0 && state.missiles.length === 0 && state.running) {
+    state.waveActive = false;
+    if (!state.waveBonusAwarded) {
+      state.waveBonusAwarded = true;
+      const cityBonus = state.cities * 5 * state.wave;
+      const abBonus = state.ab * 5 * state.wave;
+      state.score += cityBonus + abBonus;
+      updateHUD();
+    }
+    setTimeout(() => {
+      if (!state.running) return;
+      state.wave++;
+      if (state.wave % 3 === 0 && state.ab < 5) state.ab++;
+      updateHUD();
+      startWave();
+    }, 1600);
+  }
+}
+
+function gameOver() {
+  state.running = false;
+  const ov = document.getElementById('overlay');
+  document.getElementById('finalScore').style.display = 'block';
+  document.getElementById('finalScore').textContent = 'FINAL SCORE: ' + state.score;
+  document.querySelector('#overlay h1').textContent = 'GAME OVER';
+  document.getElementById('startBtn').textContent = 'RETRY';
+  ov.classList.remove('hidden');
+}
+
+// ---------- Draw ----------
+function draw() {
+  ctx.save();
+  if (state.shake > 0.5) {
+    ctx.translate(rand(-state.shake, state.shake), rand(-state.shake, state.shake));
+  }
+  ctx.clearRect(-20, -20, W + 40, H + 40);
+
+  // stars
+  for (const s of state.stars) {
+    const a = 0.3 + 0.7 * Math.abs(Math.sin(state.time * 0.01 * s.sp + s.tw));
+    ctx.globalAlpha = a;
+    ctx.fillStyle = '#bcd4ff';
+    ctx.beginPath();
+    ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+
+  // ground
+  const g = ctx.createLinearGradient(0, H - 46, 0, H);
+  g.addColorStop(0, 'rgba(40,70,160,0)');
+  g.addColorStop(1, 'rgba(60,110,255,0.25)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, H - 46, W, 46);
+  ctx.strokeStyle = 'rgba(110,160,255,0.5)';
+  ctx.lineWidth = 1.5;
+  ctx.shadowColor = '#4f8cff';
+  ctx.shadowBlur = 10;
+  ctx.beginPath();
+  ctx.moveTo(0, H - 40);
+  ctx.lineTo(W, H - 40);
+  ctx.stroke();
+  ctx.shadowBlur = 0;
+
+  // cities
+  for (const c of citiesAlive) {
+    if (!c.alive) {
+      // ruins
+      ctx.fillStyle = 'rgba(90,90,110,0.5)';
+      ctx.beginPath();
+      ctx.moveTo(c.x - 24, H - 40);
+      ctx.lineTo(c.x - 10, H - 48);
+      ctx.lineTo(c.x + 4, H - 42);
+      ctx.lineTo(c.x + 20, H - 47);
+      ctx.lineTo(c.x + 24, H - 40);
+      ctx.closePath();
+      ctx.fill();
+      continue;
+    }
+    drawCity(c.x);
+  }
+
+  // bases
+  for (const bx of BASE_XS) drawBase(bx);
+
+  // enemy missiles
+  for (const m of state.missiles) {
+    ctx.strokeStyle = `hsla(${m.hue}, 100%, 65%, 0.9)`;
+    ctx.lineWidth = 2;
+    ctx.shadowColor = `hsl(${m.hue}, 100%, 60%)`;
+    ctx.shadowBlur = 8;
+    ctx.beginPath();
+    ctx.moveTo(m.x - m.vx * 6, m.y - m.vy * 6);
+    ctx.lineTo(m.x, m.y);
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = '#fff';
+    ctx.beginPath();
+    ctx.arc(m.x, m.y, 2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // interceptors
+  for (const it of state.interceptors) {
+    ctx.strokeStyle = 'rgba(120,200,255,0.9)';
+    ctx.lineWidth = 2;
+    ctx.shadowColor = '#5fc8ff';
+    ctx.shadowBlur = 10;
+    ctx.beginPath();
+    ctx.moveTo(it.x - it.vx * 4, it.y - it.vy * 4);
+    ctx.lineTo(it.x, it.y);
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = '#eaffff';
+    ctx.beginPath();
+    ctx.arc(it.x, it.y, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // explosions
+  for (const ex of state.explosions) {
+    const fade = 1 - ex.t / ex.life;
+    const hue = ex.friendly ? 195 : 25;
+    const grad = ctx.createRadialGradient(ex.x, ex.y, 0, ex.x, ex.y, ex.r);
+    grad.addColorStop(0, `hsla(${hue}, 100%, 85%, ${0.9 * fade})`);
+    grad.addColorStop(0.4, `hsla(${hue + 15}, 100%, 60%, ${0.55 * fade})`);
+    grad.addColorStop(1, `hsla(${hue + 30}, 100%, 50%, 0)`);
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(ex.x, ex.y, ex.r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = `hsla(${hue}, 100%, 75%, ${0.7 * fade})`;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(ex.x, ex.y, ex.r, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  // particles
+  for (const p of state.particles) {
+    const a = p.life / p.maxLife;
+    ctx.fillStyle = `hsla(${p.hue}, 100%, 70%, ${a})`;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.r * a + 0.3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.restore();
+}
+
+function drawCity(x) {
+  const y = H - 40;
+  ctx.shadowColor = '#57d7ff';
+  ctx.shadowBlur = 12;
+  const grad = ctx.createLinearGradient(x, y - 34, x, y);
+  grad.addColorStop(0, '#9fe8ff');
+  grad.addColorStop(1, '#2a6fd6');
+  ctx.fillStyle = grad;
+  const buildings = [
+    [-26, 14, 16], [-12, 22, 12], [0, 30, 14], [14, 18, 12], [24, 12, 10]
+  ];
+  for (const [ox, bh, bw] of buildings) {
+    ctx.fillRect(x + ox - bw/2, y - bh, bw, bh);
+  }
+  ctx.shadowBlur = 0;
+  // windows
+  ctx.fillStyle = 'rgba(255,255,200,0.85)';
+  for (const [ox, bh, bw] of buildings) {
+    for (let wy = y - bh + 3; wy < y - 3; wy += 5) {
+      for (let wx = x + ox - bw/2 + 2; wx < x + ox + bw/2 - 2; wx += 4) {
+        if ((wx * 7 + wy * 13) % 5 < 3) ctx.fillRect(wx, wy, 1.6, 2);
+      }
+    }
+  }
+}
+
+function drawBase(x) {
+  const y = H - 30;
+  ctx.shadowColor = '#7dff9b';
+  ctx.shadowBlur = 10;
+  const grad = ctx.createLinearGradient(x, y - 18, x, y + 6);
+  grad.addColorStop(0, '#baffd0');
+  grad.addColorStop(1, '#1f8f4a');
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.moveTo(x - 26, y + 8);
+  ctx.lineTo(x - 16, y - 8);
+  ctx.lineTo(x - 6, y - 2);
+  ctx.lineTo(x, y - 16);
+  ctx.lineTo(x + 6, y - 2);
+  ctx.lineTo(x + 16, y - 8);
+  ctx.lineTo(x + 26, y + 8);
+  ctx.closePath();
+  ctx.fill();
+  ctx.shadowBlur = 0;
+}
+
+// ---------- Loop ----------
+function loop() {
+  if (state.running) update();
+  draw();
+  requestAnimationFrame(loop);
+}
+
+// ---------- Start ----------
+document.getElementById('startBtn').addEventListener('click', () => {
+  document.getElementById('overlay').classList.add('hidden');
+  resetGame();
+  state.running = true;
+});
+
+// init scenery behind overlay
+citiesAlive = CITY_XS.map(x => ({ x, alive: true }));
+loop();
+
+})();
+</script>
+</body>
+</html>
