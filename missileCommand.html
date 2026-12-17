@@ -9,8 +9,8 @@ window.$RefreshSig$ = () => (type) => type;</script>
   <script type="module" src="/@vite/client"></script>
 
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Missile Command — Neon Edition</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Missile Command — Neon Edition v1.1.0</title>
 <style>
   * { margin: 0; padding: 0; box-sizing: border-box; }
   html, body {
@@ -19,6 +19,8 @@ window.$RefreshSig$ = () => (type) => type;</script>
     overflow: hidden;
     font-family: 'Segoe UI', 'Helvetica Neue', Arial, sans-serif;
     user-select: none;
+    -webkit-user-select: none;
+    touch-action: none;
   }
   #wrap {
     position: relative;
@@ -30,6 +32,8 @@ window.$RefreshSig$ = () => (type) => type;</script>
     background: radial-gradient(ellipse at 50% 120%, #101a3a 0%, #070b1e 55%, #03040c 100%);
     box-shadow: 0 0 80px rgba(60,120,255,.15) inset;
     cursor: crosshair;
+    touch-action: none;
+    -webkit-user-select: none;
   }
   #hud {
     position: absolute; top: 0; left: 0; right: 0;
@@ -99,7 +103,7 @@ window.$RefreshSig$ = () => (type) => type;</script>
   <div id="overlay">
     <h1>MISSILE COMMAND</h1>
     <p>Defend your six cities from the incoming barrage.</p>
-    <p>Click to launch interceptors — chain explosions to destroy missiles.</p>
+    <p>Click or TAP anywhere to fire interceptors — chain explosions to destroy missiles.</p>
     <div class="score-line" id="finalScore" style="display:none"></div>
     <button id="startBtn">LAUNCH</button>
   </div>
